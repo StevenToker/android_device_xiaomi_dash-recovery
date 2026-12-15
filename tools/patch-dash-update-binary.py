@@ -146,10 +146,10 @@ HUNK_3_NEW = """\t   # patch each vendor_boot slot independently so each slot ke
 \t\t\t\t\tbreak
 \t\t\t\tdone
 \t\t\t\tif [ -n "$slot_plat" ]; then
-\t\t\t\t\tui_print "- $name$slot exceeds partition size ($vb_new_size bytes); recompressing PLATFORM ramdisk with zstd..."
-\t\t\t\t\tif "$tool" decompress "$slot_plat" "$slot_plat.raw" && "$tool" compress=zstd "$slot_plat.raw" "$slot_plat"; then
+\t\t\t\t\tui_print "- $name$slot exceeds partition size ($vb_new_size bytes); recompressing PLATFORM ramdisk with gzip..."
+\t\t\t\t\tif "$tool" decompress "$slot_plat" "$slot_plat.raw" && "$tool" compress=gzip "$slot_plat.raw" "$slot_plat"; then
 \t\t\t\t\t\trm -f "$slot_plat.raw"
-\t\t\t\t\t\t"$tool" repack -n "$name.img" new_recovery.img || abort "- I cannot repack $name$slot after zstd recompression."
+\t\t\t\t\t\t"$tool" repack -n "$name.img" new_recovery.img || abort "- I cannot repack $name$slot after gzip recompression."
 \t\t\t\t\t\tvb_new_size=$(wc -c < new_recovery.img | tr -d ' \\t\\r\\n')
 \t\t\t\t\telse
 \t\t\t\t\t\trm -f "$slot_plat.raw"

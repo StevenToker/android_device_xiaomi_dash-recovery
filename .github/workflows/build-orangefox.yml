@@ -649,9 +649,9 @@ jobs:
             if (( q_size > 67108864 )); then
               q_plat="$(find . -type f -path './vendor_ramdisk/*' ! -path "./$q_rec" | head -n 1 || true)"
               if [[ -n "$q_plat" ]]; then
-                echo "[dash14] QEMU $mode exceeds 64 MiB ($q_size bytes); recompressing $q_plat with ARM64 magiskboot zstd..."
+                echo "[dash14] QEMU $mode exceeds 64 MiB ($q_size bytes); recompressing $q_plat with ARM64 magiskboot gzip..."
                 qemu-aarch64-static "$ZIP_WORK/magiskboot" decompress "$q_plat" "$q_plat.raw"
-                qemu-aarch64-static "$ZIP_WORK/magiskboot" compress=zstd "$q_plat.raw" "$q_plat"
+                qemu-aarch64-static "$ZIP_WORK/magiskboot" compress=gzip "$q_plat.raw" "$q_plat"
                 rm -f "$q_plat.raw"
                 find . -type f ! -path './input.img' ! -path "./$q_rec" | sort | xargs sha256sum > "$STAGE_DIR/qemu-$mode.orig.sha"
                 qemu-aarch64-static "$ZIP_WORK/magiskboot" repack -n input.img repacked.img
