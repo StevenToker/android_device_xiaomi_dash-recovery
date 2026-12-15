@@ -146,13 +146,24 @@ HUNK_3_NEW = """\t   # patch each vendor_boot slot independently so each slot ke
 \t\t\t\t\tbreak
 \t\t\t\tdone
 \t\t\t\tif [ -n "$slot_plat" ]; then
-\t\t\t\t\tui_print "- $name$slot exceeds partition size ($vb_new_size bytes); recompressing PLATFORM ramdisk with gzip..."
-\t\t\t\t\tif "$tool" decompress "$slot_plat" "$slot_plat.raw" && "$tool" compress=gzip "$slot_plat.raw" "$slot_plat"; then
-\t\t\t\t\t\trm -f "$slot_plat.raw"
-\t\t\t\t\t\t"$tool" repack -n "$name.img" new_recovery.img || abort "- I cannot repack $name$slot after gzip recompression."
-\t\t\t\t\t\tvb_new_size=$(wc -c < new_recovery.img | tr -d ' \\t\\r\\n')
-\t\t\t\t\telse
-\t\t\t\t\t\trm -f "$slot_plat.raw"
+\t\t\t\t\tlocal tool_dir=$(dirname "$tool")
+\t\t\t\t\tlocal zstd_bin="$tool_dir/zstd"
+\t\t\t\t\tif [ ! -x "$zstd_bin" ]; then
+\t\t\t\t\t\tpackage_extract_file "zstd" "$zstd_bin" >/dev/null 2>&1 || true
+\t\t\t\t\t\tif [ ! -s "$zstd_bin" ] && [ -n "$ZIP" ] && [ -f "$ZIP" ]; then
+\t\t\t\t\t\t\tunzip -p "$ZIP" zstd > "$zstd_bin" 2>/dev/null || true
+\t\t\t\t\t\tfi
+\t\t\t\t\t\tchmod 0755 "$zstd_bin" 2>/dev/null || true
+\t\t\t\t\tfi
+\t\t\t\t\tif [ -x "$zstd_bin" ]; then
+\t\t\t\t\t\tui_print "- $name$slot exceeds partition size ($vb_new_size bytes); recompressing PLATFORM ramdisk with zstd..."
+\t\t\t\t\t\tif "$tool" decompress "$slot_plat" "$slot_plat.raw" && "$zstd_bin" -9 -q -f "$slot_plat.raw" -o "$slot_plat"; then
+\t\t\t\t\t\t\trm -f "$slot_plat.raw"
+\t\t\t\t\t\t\t"$tool" repack -n "$name.img" new_recovery.img || abort "- I cannot repack $name$slot after zstd recompression."
+\t\t\t\t\t\t\tvb_new_size=$(wc -c < new_recovery.img | tr -d ' \\t\\r\\n')
+\t\t\t\t\t\telse
+\t\t\t\t\t\t\trm -f "$slot_plat.raw"
+\t\t\t\t\t\tfi
 \t\t\t\t\tfi
 \t\t\t\tfi
 \t\t\tfi

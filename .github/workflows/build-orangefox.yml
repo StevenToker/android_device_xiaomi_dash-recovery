@@ -57,7 +57,8 @@ jobs:
           set -euo pipefail
           sudo DEBIAN_FRONTEND=noninteractive apt-get update -yq
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -yq \
-            git python3 tar aria2 zstd zip unzip curl file qemu-user-static
+            git python3 tar aria2 zstd zip unzip curl file qemu-user-static \
+            gcc-aarch64-linux-gnu libc6-dev-arm64-cross
           if [[ -z "$REUSE_RUN_ID" ]]; then
             curl -fL -o /tmp/android_build_env.sh \
               https://gitlab.com/OrangeFox/misc/scripts/-/raw/master/setup/android_build_env.sh
@@ -134,12 +135,21 @@ jobs:
           gh run download "$REUSE_RUN_ID" \
             --repo "${{ github.repository }}" \
             --dir "$STAGE_DIR/reused"
-          found_cpio="$(find "$STAGE_DIR/reused" -type f -name 'vendor_ramdisk_recovery.cpio' | head -n 1)"
+          found_cpio="$(find "$STAGE_DIR/reused" -type f \( -name 'recovery.cpio.gz' -o -name 'vendor_ramdisk_recovery.cpio' \) | head -n 1)"
           [[ -f "$found_cpio" ]] || {
-            echo "Could not find vendor_ramdisk_recovery.cpio in run $REUSE_RUN_ID artifacts." >&2
+            echo "Could not find recovery fragment in run $REUSE_RUN_ID artifacts." >&2
             exit 6
           }
-          cp -f "$found_cpio" "$STAGE_DIR/recovery.cpio.gz"
+          if [[ "$(basename "$found_cpio")" == "vendor_ramdisk_recovery.cpio" ]]; then
+            zstd -dc "$found_cpio" | gzip -c > "$STAGE_DIR/recovery.cpio.gz"
+          else
+            cp -f "$found_cpio" "$STAGE_DIR/recovery.cpio.gz"
+          fi
+          found_zstd="$(find "$STAGE_DIR/reused" -type f -name 'zstd-arm64' | head -n 1 || true)"
+          if [[ -f "$found_zstd" ]]; then
+            cp -f "$found_zstd" "$STAGE_DIR/zstd-arm64"
+            chmod 0755 "$STAGE_DIR/zstd-arm64"
+          fi
           ls -lh "$STAGE_DIR/recovery.cpio.gz"
         env:
           GH_TOKEN: ${{ github.token }}
@@ -348,6 +358,35 @@ jobs:
           PY
 
           cp -f "$VENDOR_RECOVERY_FRAGMENT" "$STAGE_DIR/recovery.cpio.gz"
+
+          # Build standalone static ARM64 zstd for on-device vendor_boot PLATFORM recompression
+          if [[ -f "$TOP/external/zstd/programs/Makefile" ]]; then
+            ZSTD_PROG_DIR="$TOP/external/zstd/programs"
+          else
+            ZSTD_SRC="$STAGE_DIR/zstd-src"
+            rm -rf "$ZSTD_SRC"
+            git clone --depth=1 --branch v1.5.6 https://github.com/facebook/zstd.git "$ZSTD_SRC"
+            ZSTD_PROG_DIR="$ZSTD_SRC/programs"
+          fi
+          make -C "$ZSTD_PROG_DIR" -j"$(nproc)" \
+            CC="aarch64-linux-gnu-gcc -static" \
+            HAVE_ZLIB=0 HAVE_LZMA=0 HAVE_LZ4=0 HAVE_THREAD=0 \
+            zstd
+          cp -f "$ZSTD_PROG_DIR/zstd" "$STAGE_DIR/zstd-arm64"
+          chmod 0755 "$STAGE_DIR/zstd-arm64"
+          file "$STAGE_DIR/zstd-arm64"
+          qemu-aarch64-static "$STAGE_DIR/zstd-arm64" --version
+
+      - name: Upload compiled recovery fragment (cache for fast repacks)
+        if: ${{ env.REUSE_RUN_ID == '' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: recovery-fragment-${{ github.run_id }}
+          path: |
+            ${{ env.STAGE_DIR }}/recovery.cpio.gz
+            ${{ env.STAGE_DIR }}/zstd-arm64
+          if-no-files-found: error
+          retention-days: 14
 
       - name: Package and verify OrangeFox IMG and official signed ZIP
         shell: bash
@@ -597,6 +636,23 @@ jobs:
           echo "[dash14] bundled ARM64 magiskboot: $ARM64_MAGISKBOOT ($(sha256sum "$ZIP_WORK/magiskboot" | awk '{print $1}'))"
           file "$ZIP_WORK/magiskboot"
 
+          if [[ ! -x "$STAGE_DIR/zstd-arm64" ]]; then
+            ZSTD_SRC="$STAGE_DIR/zstd-src"
+            rm -rf "$ZSTD_SRC"
+            git clone --depth=1 --branch v1.5.6 https://github.com/facebook/zstd.git "$ZSTD_SRC"
+            make -C "$ZSTD_SRC/programs" -j"$(nproc)" \
+              CC="aarch64-linux-gnu-gcc -static" \
+              HAVE_ZLIB=0 HAVE_LZMA=0 HAVE_LZ4=0 HAVE_THREAD=0 \
+              zstd
+            cp -f "$ZSTD_SRC/programs/zstd" "$STAGE_DIR/zstd-arm64"
+            chmod 0755 "$STAGE_DIR/zstd-arm64"
+          fi
+          cp -pf "$STAGE_DIR/zstd-arm64" "$ZIP_WORK/zstd"
+          chmod 0755 "$ZIP_WORK/zstd"
+          echo "[dash14] bundled ARM64 zstd: $(sha256sum "$ZIP_WORK/zstd" | awk '{print $1}')"
+          file "$ZIP_WORK/zstd"
+          qemu-aarch64-static "$ZIP_WORK/zstd" --version
+
           # Clean unused addons matching Dash tree policy
           rm -rf "$ZIP_WORK/sdcard/Fox/FoxFiles/AromaFM"
           rm -f "$ZIP_WORK/sdcard/Fox/FoxFiles/"OF_initd*.zip
@@ -649,9 +705,9 @@ jobs:
             if (( q_size > 67108864 )); then
               q_plat="$(find . -type f -path './vendor_ramdisk/*' ! -path "./$q_rec" | head -n 1 || true)"
               if [[ -n "$q_plat" ]]; then
-                echo "[dash14] QEMU $mode exceeds 64 MiB ($q_size bytes); recompressing $q_plat with ARM64 magiskboot gzip..."
+                echo "[dash14] QEMU $mode exceeds 64 MiB ($q_size bytes); recompressing $q_plat with ARM64 zstd -9..."
                 qemu-aarch64-static "$ZIP_WORK/magiskboot" decompress "$q_plat" "$q_plat.raw"
-                qemu-aarch64-static "$ZIP_WORK/magiskboot" compress=gzip "$q_plat.raw" "$q_plat"
+                qemu-aarch64-static "$ZIP_WORK/zstd" -9 -q -f "$q_plat.raw" -o "$q_plat"
                 rm -f "$q_plat.raw"
                 find . -type f ! -path './input.img' ! -path "./$q_rec" | sort | xargs sha256sum > "$STAGE_DIR/qemu-$mode.orig.sha"
                 qemu-aarch64-static "$ZIP_WORK/magiskboot" repack -n input.img repacked.img
@@ -698,7 +754,8 @@ jobs:
             'META-INF/com/google/android/update-binary' \
             'META-INF/com/google/android/updater-script' \
             'vendor_ramdisk_recovery.cpio' \
-            'magiskboot'
+            'magiskboot' \
+            'zstd'
           do
             grep -Fxq "$req" <<<"$ZIP_LIST" || {
               echo "Missing expected entry in signed ZIP: $req" >&2
