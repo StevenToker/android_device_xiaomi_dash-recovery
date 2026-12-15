@@ -57,8 +57,7 @@ jobs:
           set -euo pipefail
           sudo DEBIAN_FRONTEND=noninteractive apt-get update -yq
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -yq \
-            git python3 tar aria2 zstd zip unzip curl file qemu-user-static \
-            gcc-aarch64-linux-gnu libc6-dev-arm64-cross
+            git python3 tar aria2 zstd zip unzip curl file qemu-user-static
           if [[ -z "$REUSE_RUN_ID" ]]; then
             curl -fL -o /tmp/android_build_env.sh \
               https://gitlab.com/OrangeFox/misc/scripts/-/raw/master/setup/android_build_env.sh
@@ -359,32 +358,12 @@ jobs:
 
           cp -f "$VENDOR_RECOVERY_FRAGMENT" "$STAGE_DIR/recovery.cpio.gz"
 
-          # Build standalone static ARM64 zstd for on-device vendor_boot PLATFORM recompression
-          if [[ -f "$TOP/external/zstd/programs/Makefile" ]]; then
-            ZSTD_PROG_DIR="$TOP/external/zstd/programs"
-          else
-            ZSTD_SRC="$STAGE_DIR/zstd-src"
-            rm -rf "$ZSTD_SRC"
-            git clone --depth=1 --branch v1.5.6 https://github.com/facebook/zstd.git "$ZSTD_SRC"
-            ZSTD_PROG_DIR="$ZSTD_SRC/programs"
-          fi
-          make -C "$ZSTD_PROG_DIR" -j"$(nproc)" \
-            CC="aarch64-linux-gnu-gcc -static" \
-            HAVE_ZLIB=0 HAVE_LZMA=0 HAVE_LZ4=0 HAVE_THREAD=0 \
-            zstd
-          cp -f "$ZSTD_PROG_DIR/zstd" "$STAGE_DIR/zstd-arm64"
-          chmod 0755 "$STAGE_DIR/zstd-arm64"
-          file "$STAGE_DIR/zstd-arm64"
-          qemu-aarch64-static "$STAGE_DIR/zstd-arm64" --version
-
       - name: Upload compiled recovery fragment (cache for fast repacks)
         if: ${{ env.REUSE_RUN_ID == '' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: recovery-fragment-${{ github.run_id }}
-          path: |
-            ${{ env.STAGE_DIR }}/recovery.cpio.gz
-            ${{ env.STAGE_DIR }}/zstd-arm64
+          path: ${{ env.STAGE_DIR }}/recovery.cpio.gz
           if-no-files-found: error
           retention-days: 14
 
@@ -637,11 +616,18 @@ jobs:
           file "$ZIP_WORK/magiskboot"
 
           if [[ ! -x "$STAGE_DIR/zstd-arm64" ]]; then
+            if ! command -v aarch64-linux-gnu-gcc >/dev/null 2>&1; then
+              sudo DEBIAN_FRONTEND=noninteractive apt-get update -yq
+              sudo DEBIAN_FRONTEND=noninteractive apt-get install -yq \
+                gcc-aarch64-linux-gnu libc6-dev-arm64-cross
+            fi
             ZSTD_SRC="$STAGE_DIR/zstd-src"
             rm -rf "$ZSTD_SRC"
             git clone --depth=1 --branch v1.5.6 https://github.com/facebook/zstd.git "$ZSTD_SRC"
             make -C "$ZSTD_SRC/programs" -j"$(nproc)" \
-              CC="aarch64-linux-gnu-gcc -static" \
+              CC=aarch64-linux-gnu-gcc \
+              CFLAGS="-O2" \
+              LDFLAGS="-static" \
               HAVE_ZLIB=0 HAVE_LZMA=0 HAVE_LZ4=0 HAVE_THREAD=0 \
               zstd
             cp -f "$ZSTD_SRC/programs/zstd" "$STAGE_DIR/zstd-arm64"
