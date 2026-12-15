@@ -468,6 +468,16 @@ jobs:
           "$MAGISKBOOT" repack -n vendor_boot.img "$STAGE_DIR/repacked.raw.img"
           REPACK_SIZE="$(stat -c '%s' "$STAGE_DIR/repacked.raw.img")"
           echo "[dash14] repacked vendor_boot size: $REPACK_SIZE bytes"
+          if (( REPACK_SIZE > 67108864 - 65536 )) && [[ -n "$PLAT_REL" ]]; then
+            echo "[dash14] carrier exceeds 64 MiB AVB budget ($REPACK_SIZE bytes); recompressing PLATFORM ramdisk ($PLAT_REL) with ZSTD-19..."
+            "$MAGISKBOOT" decompress "$PLAT_REL" "$STAGE_DIR/platform.decomp.cpio"
+            zstd -19 -T0 -f "$STAGE_DIR/platform.decomp.cpio" -o "$PLAT_REL"
+            rm -f "$STAGE_DIR/platform.decomp.cpio"
+            find . -type f ! -path './vendor_boot.img' ! -path "./$REC_REL" | sort | xargs sha256sum > "$STAGE_DIR/carrier.orig.sha"
+            "$MAGISKBOOT" repack -n vendor_boot.img "$STAGE_DIR/repacked.raw.img"
+            REPACK_SIZE="$(stat -c '%s' "$STAGE_DIR/repacked.raw.img")"
+            echo "[dash14] repacked vendor_boot size after PLATFORM ZSTD-19: $REPACK_SIZE bytes"
+          fi
           (( REPACK_SIZE <= 67108864 )) || {
             echo "Repacked vendor_boot exceeds 64 MiB partition limit: $REPACK_SIZE" >&2
             exit 9
@@ -636,6 +646,18 @@ jobs:
             cp -f "$ZIP_WORK/vendor_ramdisk_recovery.cpio" "$q_rec"
             qemu-aarch64-static "$ZIP_WORK/magiskboot" repack -n input.img repacked.img
             q_size="$(stat -c '%s' repacked.img)"
+            if (( q_size > 67108864 )); then
+              q_plat="$(find . -type f -path './vendor_ramdisk/*' ! -path "./$q_rec" | head -n 1 || true)"
+              if [[ -n "$q_plat" ]]; then
+                echo "[dash14] QEMU $mode exceeds 64 MiB ($q_size bytes); recompressing $q_plat with ARM64 magiskboot zstd..."
+                qemu-aarch64-static "$ZIP_WORK/magiskboot" decompress "$q_plat" "$q_plat.raw"
+                qemu-aarch64-static "$ZIP_WORK/magiskboot" compress=zstd "$q_plat.raw" "$q_plat"
+                rm -f "$q_plat.raw"
+                find . -type f ! -path './input.img' ! -path "./$q_rec" | sort | xargs sha256sum > "$STAGE_DIR/qemu-$mode.orig.sha"
+                qemu-aarch64-static "$ZIP_WORK/magiskboot" repack -n input.img repacked.img
+                q_size="$(stat -c '%s' repacked.img)"
+              fi
+            fi
             (( q_size <= 67108864 )) || {
               echo "ARM64 magiskboot $mode repacked image exceeds 64 MiB: $q_size" >&2
               exit 9
