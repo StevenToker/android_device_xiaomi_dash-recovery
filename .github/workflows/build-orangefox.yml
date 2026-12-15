@@ -694,7 +694,7 @@ jobs:
                 echo "[dash14] QEMU $mode exceeds 64 MiB ($q_size bytes); recompressing $q_plat with ARM64 zstd -9..."
                 qemu-aarch64-static "$ZIP_WORK/magiskboot" decompress "$q_plat" "$q_plat.raw"
                 qemu-aarch64-static "$ZIP_WORK/zstd" -9 -q -f "$q_plat.raw" -o "$q_plat"
-                rm -f "$q_plat.raw"
+                rm -f "$q_plat.raw" repacked.img
                 find . -type f ! -path './input.img' ! -path "./$q_rec" | sort | xargs sha256sum > "$STAGE_DIR/qemu-$mode.orig.sha"
                 qemu-aarch64-static "$ZIP_WORK/magiskboot" repack -n input.img repacked.img
                 q_size="$(stat -c '%s' repacked.img)"
