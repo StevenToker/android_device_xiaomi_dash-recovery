@@ -38,9 +38,11 @@
         part="$1"
         mapper="/dev/block/mapper/$part"
 
-        for i in 1 2 3 4 5; do
+        i=0
+        while [ "$i" -lt 25 ]; do
             [ -e "$mapper" ] && break
-            sleep 1
+            sleep 0.2 2>/dev/null || sleep 1
+            i=$((i + 1))
         done
         [ -e "$mapper" ] || return 1
 
@@ -125,12 +127,14 @@
         echo "/odm/firmware,/vendor/firmware" > /sys/module/firmware_class/parameters/path
     fi
 
-    for i in 1 2 3 4 5 6 7 8 9 10; do
+    i=0
+    while [ "$i" -lt 50 ]; do
         if [ -e /dev/xiaomi-touch ] && \
            grep -q NVTCapacitiveTouchScreen /proc/bus/input/devices 2>/dev/null; then
             break
         fi
-        sleep 1
+        sleep 0.2 2>/dev/null || sleep 1
+        i=$((i + 1))
     done
 
     [ -e /dev/xiaomi-touch ] || { echo "SKIP no_xiaomi_touch" >>"$log"; exit 0; }
