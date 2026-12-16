@@ -486,19 +486,24 @@ jobs:
           # Fingerprint every non-recovery carrier file before replacement
           find . -type f ! -path './vendor_boot.img' ! -path "./$REC_REL" | sort | xargs sha256sum > "$STAGE_DIR/carrier.orig.sha"
 
+          v4_payload_size() {
+            python3 -c 'import struct,sys; h=open(sys.argv[1],"rb").read(2128); m,v,p=struct.unpack("<8sII",h[:16]); assert m==b"VNDRBOOT" and v==4; a=lambda n:(n+p-1)//p*p; print(sum(a(struct.unpack("<I",h[o:o+4])[0]) for o in (2096,24,2100,2112,2124)))' "$1"
+          }
           cp -f "$ZSTD_CPIO" "$REC_REL"
           "$MAGISKBOOT" repack -n vendor_boot.img "$STAGE_DIR/repacked.raw.img"
           REPACK_SIZE="$(stat -c '%s' "$STAGE_DIR/repacked.raw.img")"
-          echo "[dash14] repacked vendor_boot size: $REPACK_SIZE bytes"
-          if (( REPACK_SIZE > 67108864 - 65536 )) && [[ -n "$PLAT_REL" ]]; then
-            echo "[dash14] carrier exceeds 64 MiB AVB budget ($REPACK_SIZE bytes); recompressing PLATFORM ramdisk ($PLAT_REL) with ZSTD-19..."
-            "$MAGISKBOOT" decompress "$PLAT_REL" "$STAGE_DIR/platform.decomp.cpio"
+          RAW_PAYLOAD_SIZE="$(v4_payload_size "$STAGE_DIR/repacked.raw.img")"
+          echo "[dash14] repacked vendor_boot size: $REPACK_SIZE bytes (v4 payload: $RAW_PAYLOAD_SIZE bytes)"
+          if (( RAW_PAYLOAD_SIZE > 67108864 - 65536 )) && [[ -n "$PLAT_REL" ]]; then
+            echo "[dash14] carrier payload exceeds 64 MiB AVB budget ($RAW_PAYLOAD_SIZE bytes); recompressing PLATFORM ramdisk ($PLAT_REL) with ZSTD-19..."
+            zstd -dc "$PLAT_REL" > "$STAGE_DIR/platform.decomp.cpio" 2>/dev/null || "$MAGISKBOOT" decompress "$PLAT_REL" "$STAGE_DIR/platform.decomp.cpio"
             zstd -19 -T0 -f "$STAGE_DIR/platform.decomp.cpio" -o "$PLAT_REL"
             rm -f "$STAGE_DIR/platform.decomp.cpio"
             find . -type f ! -path './vendor_boot.img' ! -path "./$REC_REL" | sort | xargs sha256sum > "$STAGE_DIR/carrier.orig.sha"
             "$MAGISKBOOT" repack -n vendor_boot.img "$STAGE_DIR/repacked.raw.img"
             REPACK_SIZE="$(stat -c '%s' "$STAGE_DIR/repacked.raw.img")"
-            echo "[dash14] repacked vendor_boot size after PLATFORM ZSTD-19: $REPACK_SIZE bytes"
+            RAW_PAYLOAD_SIZE="$(v4_payload_size "$STAGE_DIR/repacked.raw.img")"
+            echo "[dash14] repacked vendor_boot size after PLATFORM ZSTD-19: $REPACK_SIZE bytes (v4 payload: $RAW_PAYLOAD_SIZE bytes)"
           fi
           (( REPACK_SIZE <= 67108864 )) || {
             echo "Repacked vendor_boot exceeds 64 MiB partition limit: $REPACK_SIZE" >&2
@@ -696,7 +701,7 @@ jobs:
               q_plat="$(find . -type f -path './vendor_ramdisk/*' ! -path "./$q_rec" | head -n 1 || true)"
               if [[ -n "$q_plat" ]]; then
                 echo "[dash14] QEMU $mode exceeds 64 MiB ($q_size bytes); recompressing $q_plat with ARM64 zstd -9..."
-                qemu-aarch64-static "$ZIP_WORK/magiskboot" decompress "$q_plat" "$q_plat.raw"
+                qemu-aarch64-static "$ZIP_WORK/zstd" -dc "$q_plat" > "$q_plat.raw" 2>/dev/null || qemu-aarch64-static "$ZIP_WORK/magiskboot" decompress "$q_plat" "$q_plat.raw"
                 qemu-aarch64-static "$ZIP_WORK/zstd" -9 -q -f "$q_plat.raw" -o "$q_plat"
                 rm -f "$q_plat.raw" repacked.img
                 find . -type f ! -path './input.img' ! -path "./$q_rec" | sort | xargs sha256sum > "$STAGE_DIR/qemu-$mode.orig.sha"
